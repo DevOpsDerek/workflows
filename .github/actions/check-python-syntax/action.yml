@@ -18,7 +18,7 @@ runs:
       run: |
         set -euo pipefail
         if [[ ! "$PYTHON_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          echo "::error::python-version must be an exact three-part version (for example, 3.12.8)."
+          echo "::error::python-version must be an exact three-part version (for example, 3.13.18)."
           exit 1
         fi
         case "$SOURCE_PATH" in

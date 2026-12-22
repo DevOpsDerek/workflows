@@ -14,7 +14,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CONTRACTS = {
     "python-ruff": {
-        "python-version": "3.12.8",
+        "python-version": "3.13.18",
         "ruff-version": "0.11.13",
         "working-directory": ".",
     },

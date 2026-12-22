@@ -132,7 +132,7 @@ class MarkdownLinkCheckContracts(unittest.TestCase):
     def test_signature_and_security_contract(self):
         actual = input_contract(WORKFLOW)
         self.assertEqual(actual, {
-            "python-version": {"required": "false", "type": "string", "default": "3.12.8"},
+            "python-version": {"required": "false", "type": "string", "default": "3.13.18"},
             "working-directory": {"required": "false", "type": "string", "default": "."},
             "markdown-paths": {"required": "false", "type": "string", "default": "**/*.md"},
             "exclude-paths": {"required": "false", "type": "string", "default": ""},
@@ -350,7 +350,7 @@ class MarkdownLinkCheckContracts(unittest.TestCase):
 
     def test_python_version_step_requires_exact_supported_version(self):
         script = embedded_script("Validate exact Python version")
-        for value, code in (("3.12.8", 0), ("3.9.0", 0), ("4.0.0", 0), ("3.8.18", 2), ("2.7.18", 2), ("3.12", 2), ("3.12.x", 2)):
+        for value, code in (("3.13.18", 0), ("3.9.0", 0), ("4.0.0", 0), ("3.8.18", 2), ("2.7.18", 2), ("3.12", 2), ("3.12.x", 2)):
             with self.subTest(value=value):
                 result = subprocess.run(
                     ["bash", "-c", script], env={**os.environ, "PYTHON_VERSION": value},

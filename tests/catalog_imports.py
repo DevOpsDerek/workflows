@@ -20,7 +20,7 @@ LINT_WORKFLOWS = {
     "python-ruff": {
         "path": ".github/workflows/lint-python-ruff.yml",
         "inputs": {
-            "python-version": "3.12.8",
+            "python-version": "3.13.18",
             "ruff-version": "0.11.13",
             "working-directory": "src",
         },
@@ -436,7 +436,7 @@ jobs:
       - uses: DevOpsDerek/workflows/.github/actions/run-checked-script@{args.catalog_ref}
         with:
           runtime: python
-          version: 3.12.8
+          version: 3.13.18
           script-path: tests/run_smoke.py
 """,
             encoding="utf-8",
@@ -456,7 +456,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: DevOpsDerek/workflows/.github/actions/check-python-syntax@{args.catalog_ref}
         with:
-          python-version: 3.12.8
+          python-version: 3.13.18
           source-path: tests/example.py
 """,
             encoding="utf-8",

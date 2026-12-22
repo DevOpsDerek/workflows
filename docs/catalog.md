@@ -173,7 +173,7 @@ jobs:
       - uses: DevOpsDerek/workflows/.github/actions/run-checked-script@<40_CHARACTER_COMMIT_SHA>
         with:
           runtime: python
-          version: 3.12.8
+          version: 3.13.18
           working-directory: .
           script-path: tests/run_smoke.py
       # Keep the caller's artifact upload/report steps here.
@@ -276,11 +276,11 @@ jobs:
       - uses: actions/checkout@<PINNED_ACTIONS_CHECKOUT_SHA>
       - uses: DevOpsDerek/workflows/.github/actions/check-python-syntax@<40_CHARACTER_COMMIT_SHA>
         with:
-          python-version: 3.12.8
+          python-version: 3.13.18
           source-path: src/example.py
       - uses: DevOpsDerek/workflows/.github/actions/check-python-syntax@<40_CHARACTER_COMMIT_SHA>
         with:
-          python-version: 3.12.8
+          python-version: 3.13.18
           source-path: tests/test_example.py
 ```
 
@@ -303,7 +303,7 @@ not callable; use the top-level entrypoints below at a corrected catalog SHA.
 
 | Workflow path | Inputs (defaults in parentheses) | Behavior |
 | --- | --- | --- |
-| `.github/workflows/lint-python-ruff.yml` | `python-version` (`3.12.8`), `ruff-version` (`0.11.13`), `working-directory` (`.`) | `ruff check --no-fix` and `ruff format --check`; caller Ruff config remains authoritative |
+| `.github/workflows/lint-python-ruff.yml` | `python-version` (`3.13.18`), `ruff-version` (`0.11.13`), `working-directory` (`.`) | `ruff check --no-fix` and `ruff format --check`; caller Ruff config remains authoritative |
 | `.github/workflows/lint-go.yml` | `go-version` (`1.24.2`), `golangci-lint-version` (`1.64.8`), `working-directory` (`.`) | `golangci-lint run`; downloads the exact v1/v2 Linux release binary, preserving caller-owned configuration and avoiding a Go-version requirement from building the linter |
 | `.github/workflows/lint-rust.yml` | `rust-version` (`1.86.0`), `working-directory` (`.`) | Installs the pinned Rust toolchain and runs `cargo fmt --all -- --check`; does not build or execute project code |
 | `.github/workflows/lint-shell.yml` | `shellcheck-version` (`0.10.0`), `working-directory` (`.`) | Checks `.sh`, `.bash`, and `.bats` files as Bash with `--severity=style`; mixed POSIX-shell trees should keep their existing shell-specific checks |
@@ -352,7 +352,7 @@ workflow, separate from `lint-markdown.yml`, whose API is unchanged).
 
 | Input | Type | Default / contract |
 | --- | --- | --- |
-| `python-version` | string | `3.12.8`; exact three-part version, 3.9.0 or newer, for the bundled checker, verified at run time |
+| `python-version` | string | `3.13.18`; exact three-part version, 3.9.0 or newer, for the bundled checker, verified at run time |
 | `working-directory` | string | `.`; repository-relative directory without traversal, `.git`, or symlinks |
 | `markdown-paths` | string | `**/*.md`; newline-separated globs relative to `working-directory` |
 | `exclude-paths` | string | Empty; newline-separated globs of Markdown files to skip |

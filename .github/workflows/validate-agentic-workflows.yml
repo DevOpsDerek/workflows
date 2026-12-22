@@ -103,19 +103,19 @@ jobs:
         uses: ./.github/actions/run-checked-script
         with:
           runtime: python
-          version: 3.12.8
+          version: 3.13.18
           script-path: tests/fixtures/python/smoke.py
       - name: Parse intentionally non-executable Python source
         uses: ./.github/actions/check-python-syntax
         with:
-          python-version: 3.12.8
+          python-version: 3.13.18
           source-path: tests/fixtures/python/not_executed.py
       - name: Reject invalid Python syntax
         id: invalid-syntax
         continue-on-error: true
         uses: ./.github/actions/check-python-syntax
         with:
-          python-version: 3.12.8
+          python-version: 3.13.18
           source-path: tests/fixtures/python/invalid_syntax.py
       - name: Assert invalid syntax was rejected
         if: steps.invalid-syntax.outcome != 'failure'
@@ -139,7 +139,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/check-python-syntax
         with:
-          python-version: 3.12.8
+          python-version: 3.13.18
           source-path: ../README.md
       - name: Assert Python path traversal was rejected
         if: steps.python-traversal.outcome != 'failure'
@@ -151,7 +151,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/check-python-syntax
         with:
-          python-version: 3.12.8
+          python-version: 3.13.18
           source-path: tests/fixtures/python
       - name: Assert a directory source path was rejected
         if: steps.python-directory.outcome != 'failure'
@@ -190,7 +190,7 @@ jobs:
         uses: ./.github/actions/run-checked-script
         with:
           runtime: python
-          version: 3.12.8
+          version: 3.13.18
           script-path: ../README.md
       - name: Assert path traversal was rejected
         if: steps.traversal.outcome != 'failure'
@@ -204,7 +204,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/check-python-syntax
         with:
-          python-version: 3.12.8
+          python-version: 3.13.18
           source-path: tests/fixtures/python/outside.py
       - name: Assert the symlinked Python source was rejected
         if: steps.python-symlink.outcome != 'failure'
@@ -217,7 +217,7 @@ jobs:
         uses: ./.github/actions/run-checked-script
         with:
           runtime: python
-          version: 3.12.8
+          version: 3.13.18
           working-directory: tests/fixtures/python
           script-path: tests/fixtures/python/outside.py
       - name: Assert symlink escape was rejected
@@ -233,7 +233,7 @@ jobs:
         uses: ./.github/actions/run-checked-script
         with:
           runtime: python
-          version: 3.12.8
+          version: 3.13.18
           working-directory: tests/fixtures/python/outside-directory
           script-path: tests/fixtures/python/smoke.py
       - name: Assert working-directory escape was rejected

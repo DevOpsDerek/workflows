@@ -7,7 +7,7 @@ on:
         description: Exact three-part Python version used to run the bundled checker.
         required: false
         type: string
-        default: 3.12.8
+        default: 3.13.18
       working-directory:
         description: Repository-relative directory whose Markdown files are scanned.
         required: false

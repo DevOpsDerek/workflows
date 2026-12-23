@@ -25,7 +25,7 @@ jobs:
       working-directory: infra
 ```
 
-Replace `<commit>` with the full commit of the [latest release](https://github.com/DevOpsDerek/workflows/releases). A branch or tag can be moved to different code without you knowing. A commit cannot.
+Replace `<commit>` with the full ID of the [latest commit](https://github.com/DevOpsDerek/workflows/commits/main). A branch or tag can be moved to different code without you knowing. A commit cannot.
 
 ## What is here
 
@@ -55,7 +55,7 @@ Every pull request runs each lint workflow against sample files. Separate tests 
 ## Changing one
 
 - Add inputs with a default, so existing users are not affected.
-- Removing or renaming an input breaks other repositories. Release it as a new major version.
+- Removing or renaming an input breaks other repositories. Update the repositories that use it in the same piece of work.
 - [Compatibility notes](docs/compatibility.md) · [Agent workflow patterns](docs/agentic-patterns.md)
 
 ## Licence

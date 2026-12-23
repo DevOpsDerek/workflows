@@ -5,6 +5,110 @@ Do not use `@main`, a branch name, or a movable tag. Obtain the SHA from a
 published commit in `DevOpsDerek/workflows` and update it deliberately when
 adopting a newer catalog revision.
 
+## Platform workflows
+
+### Check Terraform
+
+Path: `.github/workflows/terraform-checks.yml`
+
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `terraform-version` | `1.15.6` | Exact Terraform version |
+| `tflint-version` | `0.66.0` | Exact TFLint version |
+| `roots` | `.` | Directories to initialise and validate, one per line |
+| `test-directories` | `.` | Directories to run `terraform test` in, one per line. An empty string turns tests off |
+| `tflint-config` | `.tflint.hcl` | One TFLint configuration, used for every directory |
+| `severity` | `HIGH,CRITICAL` | Misconfiguration severities that fail the scan |
+
+Needs `contents: read`. Each root needs a committed lock file if it uses providers.
+A module without one is tested with the nearest lock file above it. In branch
+protection, require only `<your job name> / All checks passed`.
+
+```yaml
+jobs:
+  terraform:
+    name: Terraform
+    uses: DevOpsDerek/workflows/.github/workflows/terraform-checks.yml@<40_CHARACTER_COMMIT_SHA>
+    with:
+      test-directories: |
+        .
+        modules/governance
+```
+
+### Release a container image
+
+Path: `.github/workflows/container-release.yml`
+
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `image-name` | required | Published as `ghcr.io/<owner>/<image-name>` |
+| `tags` | short commit | Tags, one per line |
+| `context`, `dockerfile` | `.`, `Dockerfile` | What to build |
+| `build-command` | none | Use instead of `docker build`. Must create the local image named in `$IMAGE` |
+| `test-command` | none | Tests the local image named in `$IMAGE` |
+| `severity` | `CRITICAL,HIGH` | Fixable vulnerabilities that stop the release |
+| `publish` | `false` | Push, sign and attest |
+| `dockerhub-namespace` | none | Also publish to Docker Hub, using the `dockerhub-username` and `dockerhub-token` secrets |
+
+Outputs: `image` and `digest`, for deploying exactly what was published.
+
+The workflow sets no permissions of its own, so the caller decides what it can do.
+Grant `contents: read` to build and test. To publish, also grant `packages: write`,
+`id-token: write` and `attestations: write`:
+
+```yaml
+jobs:
+  image:
+    name: Image
+    uses: DevOpsDerek/workflows/.github/workflows/container-release.yml@<40_CHARACTER_COMMIT_SHA>
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      image-name: my-api
+      publish: true
+```
+
+The signature names this workflow. To check that an image passed it, and which
+repository it was built for:
+
+```bash
+cosign verify ghcr.io/<owner>/<image-name>@sha256:... \
+  --certificate-identity-regexp '^https://github\.com/DevOpsDerek/workflows/\.github/workflows/container-release\.yml@' \
+  --certificate-github-workflow-repository <owner>/<repository> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+### Check Kubernetes
+
+Path: `.github/workflows/kubernetes-checks.yml`
+
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `chart`, `values` | none | Chart directory, and its values files in order, one per line |
+| `release-name`, `namespace` | `app`, `default` | How to render the chart |
+| `policies`, `policy-values` | none | Kyverno policies the rendered chart must pass, and an optional values file |
+| `policy-tests` | none | Directory of Kyverno tests |
+| `expected-exclusions` | `0` | Test results that should match no rule. Any more is a failure |
+| `alert-tests` | none | promtool test file, with `rule_files: [rules.yaml]` |
+| `helm-version`, `kyverno-version`, `prometheus-version` | `3.17.3`, `1.19.1`, `3.5.0` | Exact tool versions |
+
+Needs `contents: read` and no cluster. Set `chart`, `policy-tests` or both.
+
+```yaml
+jobs:
+  kubernetes:
+    name: Kubernetes
+    uses: DevOpsDerek/workflows/.github/workflows/kubernetes-checks.yml@<40_CHARACTER_COMMIT_SHA>
+    with:
+      chart: charts/my-service
+      policies: policies
+      policy-tests: tests/policies
+      alert-tests: tests/alerts_test.yaml
+```
+
 ## Validate GitHub automation
 
 Path: `.github/workflows/validate-agentic-workflows.yml`

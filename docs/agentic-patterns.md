@@ -118,6 +118,97 @@ Follow the imported documentation-upkeep instructions. Use only documented
 checks; report unrun checks honestly rather than claiming success.
 ```
 
+## Infrastructure review
+
+Comments once on a Terraform pull request with what the automated checks cannot
+say: what would be replaced, how far the change reaches, and whether reverting
+would undo it. A new comment hides the previous one.
+
+```markdown
+---
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+    paths: ["infra/**"]
+if: vars.AGENTS_ENABLED == 'true' && github.event.pull_request.draft == false
+permissions:
+  contents: read
+  pull-requests: read
+inlined-imports: true
+imports:
+  - DevOpsDerek/workflows/.github/workflows/shared/agentic/infrastructure-review.md@<40_CHARACTER_COMMIT_SHA>
+tools:
+  github:
+    toolsets: [repos, pull_requests]
+    allowed: [get_file_contents, pull_request_read]
+---
+
+Follow the imported infrastructure-review instructions. Describe your
+environments and anything that must never be replaced here.
+```
+
+## Update review
+
+Comments once on a Dependabot pull request with the changes that could affect the
+repository. It reads the release notes that Dependabot puts in the pull request,
+so it needs no access to other repositories.
+
+GitHub keeps Actions secrets away from runs that Dependabot starts. Add
+`COPILOT_GITHUB_TOKEN` to the repository's **Dependabot** secrets as well as its
+Actions secrets.
+
+```markdown
+---
+on:
+  pull_request:
+    types: [opened, reopened]
+  bots: ["dependabot[bot]"]
+if: vars.AGENTS_ENABLED == 'true' && github.event.pull_request.user.login == 'dependabot[bot]'
+permissions:
+  contents: read
+  pull-requests: read
+inlined-imports: true
+imports:
+  - DevOpsDerek/workflows/.github/workflows/shared/agentic/update-review.md@<40_CHARACTER_COMMIT_SHA>
+tools:
+  github:
+    toolsets: [repos, pull_requests]
+    allowed: [get_file_contents, pull_request_read]
+---
+
+Follow the imported update-review instructions.
+```
+
+## Runbook check
+
+Compares each alert with its runbook entry on a schedule, and opens one issue if
+they disagree. A new issue closes the one before it. Both paths are required.
+
+```markdown
+---
+on:
+  schedule: weekly on monday
+  workflow_dispatch:
+if: vars.AGENTS_ENABLED == 'true'
+permissions:
+  contents: read
+inlined-imports: true
+imports:
+  - uses: DevOpsDerek/workflows/.github/workflows/shared/agentic/runbook-check.md@<40_CHARACTER_COMMIT_SHA>
+    with:
+      alerts: charts/my-service/templates/alerts.yaml
+      runbook: docs/runbook.md
+tools:
+  github:
+    toolsets: [repos]
+    allowed: [get_file_contents]
+---
+
+Follow the imported runbook-check instructions.
+```
+
+## Adding one
+
 In every case, install/configure gh-aw in the consumer, commit the Markdown
 source and compiled `.lock.yml` together, and review both files before
 enabling the trigger. After changing frontmatter or imports, rerun
@@ -126,8 +217,8 @@ enabling the trigger. After changing frontmatter or imports, rerun
 Each shared component disables gh-aw's automatic failed-job and failure-issue
 reports, as well as issue creation by missing-tool, missing-data, incomplete,
 and no-op system handlers. Only the bounded handler listed for that component
-is enabled: one triage comment, one CI diagnosis issue, or one draft PR for
-test/documentation assistance. The generated lock assertions in this catalog
+is enabled: one comment for triage and the two reviews, one issue for CI diagnosis
+and the runbook check, or one draft PR for test/documentation assistance. The generated lock assertions in this catalog
 verify those handlers, their configuration, and their resulting write scopes.
 
 ## Limits and human review

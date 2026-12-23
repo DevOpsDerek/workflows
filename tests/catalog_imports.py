@@ -15,6 +15,16 @@ PATTERNS = {
     "ci-failure-diagnosis": "completed workflow run",
     "test-quality": "test-only change",
     "documentation-upkeep": "documentation-only correction",
+    "infrastructure-review": "Automated checks already cover formatting",
+    "update-review": "Never fill a gap from",
+    # The caller's inputs must have replaced the placeholders.
+    "runbook-check": "rules are in `monitoring/alerts.yaml`",
+}
+IMPORT_INPUTS = {
+    "runbook-check": {
+        "alerts": "monitoring/alerts.yaml",
+        "runbook": "docs/runbook.md",
+    },
 }
 LINT_WORKFLOWS = {
     "python-ruff": {
@@ -105,6 +115,36 @@ tools:
   github:
     toolsets: [repos]
     allowed: [get_commit, get_file_contents, list_commits]""",
+    "infrastructure-review": """on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+    paths: ["infra/**"]
+permissions:
+  contents: read
+  pull-requests: read
+tools:
+  github:
+    toolsets: [repos, pull_requests]
+    allowed: [get_file_contents, pull_request_read]""",
+    "update-review": """on:
+  pull_request:
+    types: [opened, reopened]
+  bots: ["dependabot[bot]"]
+permissions:
+  contents: read
+  pull-requests: read
+tools:
+  github:
+    toolsets: [repos, pull_requests]
+    allowed: [get_file_contents, pull_request_read]""",
+    "runbook-check": """on:
+  workflow_dispatch:
+permissions:
+  contents: read
+tools:
+  github:
+    toolsets: [repos]
+    allowed: [get_file_contents]""",
 }
 
 EXPECTED_GITHUB_TOOLS = {
@@ -117,6 +157,9 @@ EXPECTED_GITHUB_TOOLS = {
     },
     "test-quality": {"get_file_contents"},
     "documentation-upkeep": {"get_commit", "get_file_contents", "list_commits"},
+    "infrastructure-review": {"get_file_contents", "pull_request_read"},
+    "update-review": {"get_file_contents", "pull_request_read"},
+    "runbook-check": {"get_file_contents"},
 }
 TEST_ALLOWED_FILES = [
     "tests/**",
@@ -218,12 +261,17 @@ def main():
                     local_import_dir / f"{name}.md",
                 )
                 imported_path = f"shared/agentic/{name}.md"
+            import_entry = f"  - {imported_path}"
+            if name in IMPORT_INPUTS:
+                import_entry = f"  - uses: {imported_path}\n    with:"
+                for key, value in IMPORT_INPUTS[name].items():
+                    import_entry += f"\n      {key}: {value}"
             (workflow_dir / f"{name}.md").write_text(
                 f"""---
 {CALLER_FRONTMATTER[name]}
 inlined-imports: true
 imports:
-  - {imported_path}
+{import_entry}
 ---
 
 Follow the imported {name} instructions.
@@ -278,6 +326,9 @@ Follow the imported {name} instructions.
             "ci-failure-diagnosis": {"create_issue"},
             "test-quality": {"create_pull_request"},
             "documentation-upkeep": {"create_pull_request"},
+            "infrastructure-review": {"add_comment"},
+            "update-review": {"add_comment"},
+            "runbook-check": {"create_issue"},
         }
         expected_config = {
             "issue-triage": {
@@ -285,6 +336,27 @@ Follow the imported {name} instructions.
             },
             "ci-failure-diagnosis": {
                 "create_issue": {"max": 1, "title_prefix": "[CI diagnosis] "},
+            },
+            "infrastructure-review": {
+                "add_comment": {
+                    "hide_older_comments": True,
+                    "max": 1,
+                    "target": "triggering",
+                },
+            },
+            "update-review": {
+                "add_comment": {
+                    "hide_older_comments": True,
+                    "max": 1,
+                    "target": "triggering",
+                },
+            },
+            "runbook-check": {
+                "create_issue": {
+                    "close_older_issues": True,
+                    "max": 1,
+                    "title_prefix": "[Runbook check] ",
+                },
             },
         }
         system_issue_handlers = {
@@ -353,6 +425,18 @@ Follow the imported {name} instructions.
                 "documentation-upkeep": {
                     "safe_outputs": {"contents": "write", "pull-requests": "write"},
                     "conclusion": {"contents": "write", "pull-requests": "write"},
+                },
+                "infrastructure-review": {
+                    "safe_outputs": {"issues": "write", "pull-requests": "write"},
+                    "conclusion": {"issues": "write", "pull-requests": "write"},
+                },
+                "update-review": {
+                    "safe_outputs": {"issues": "write", "pull-requests": "write"},
+                    "conclusion": {"issues": "write", "pull-requests": "write"},
+                },
+                "runbook-check": {
+                    "safe_outputs": {"issues": "write"},
+                    "conclusion": {"issues": "write"},
                 },
             }[name]
             if writable_jobs != expected_write_scopes:

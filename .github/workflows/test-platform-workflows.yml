@@ -1,0 +1,78 @@
+name: Test platform workflows
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-platform-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Call each workflow the way another repository would.
+  terraform:
+    name: Terraform
+    uses: ./.github/workflows/terraform-checks.yml
+    with:
+      roots: tests/fixtures/platform/terraform
+      test-directories: tests/fixtures/platform/terraform
+      tflint-config: tests/fixtures/platform/terraform/.tflint.hcl
+
+  kubernetes:
+    name: Kubernetes
+    uses: ./.github/workflows/kubernetes-checks.yml
+    with:
+      chart: tests/fixtures/platform/chart
+      values: tests/fixtures/platform/production.yaml
+      release-name: web
+      namespace: team-a
+      policies: tests/fixtures/platform/policies
+      policy-tests: tests/fixtures/platform/policy-tests
+      alert-tests: tests/fixtures/platform/alerts_test.yaml
+
+  container:
+    name: Container
+    uses: ./.github/workflows/container-release.yml
+    with:
+      image-name: release-test
+      context: tests/fixtures/platform/image
+      dockerfile: tests/fixtures/platform/image/Dockerfile
+      test-command: test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = amd64
+
+  gates:
+    name: Bad changes are refused
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.6
+          terraform_wrapper: false
+
+      - name: Set up TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: v0.66.0
+
+      - name: Install the Kubernetes tools the workflow uses
+        run: |
+          set -euo pipefail
+          input() { INPUT="$1" yq '.on.workflow_call.inputs[strenv(INPUT)].default' .github/workflows/kubernetes-checks.yml; }
+          HELM_VERSION="$(input helm-version)"
+          KYVERNO_VERSION="$(input kyverno-version)"
+          PROMETHEUS_VERSION="$(input prometheus-version)"
+          export HELM_VERSION KYVERNO_VERSION PROMETHEUS_VERSION
+          yq -r '.jobs.check.steps[] | select(.name == "Install pinned tools") | .run' .github/workflows/kubernetes-checks.yml | bash
+
+      - name: Break things and expect a refusal
+        run: ./tests/platform_gates.sh

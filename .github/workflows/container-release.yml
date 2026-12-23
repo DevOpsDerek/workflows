@@ -1,0 +1,253 @@
+# Build, test and scan a container image. With `publish: true`, also push it to
+# GitHub's registry, sign it, and attach its build record and contents list.
+#
+# The signature names this workflow, not the caller's. So a verified image is known
+# to have passed these checks, whatever else the caller's repository contains.
+name: Release a container image
+
+on:
+  workflow_call:
+    inputs:
+      image-name:
+        description: Image name, published as ghcr.io/<owner>/<image-name>.
+        required: true
+        type: string
+      tags:
+        description: Tags, one per line. Defaults to the first 12 characters of the commit.
+        required: false
+        type: string
+        default: ""
+      context:
+        description: Build context directory.
+        required: false
+        type: string
+        default: .
+      dockerfile:
+        description: Path to the Dockerfile.
+        required: false
+        type: string
+        default: Dockerfile
+      build-command:
+        description: Command to use instead of `docker build`. It must create the local image named in $IMAGE.
+        required: false
+        type: string
+        default: ""
+      test-command:
+        description: Command that tests the local image named in $IMAGE. A failure stops the release.
+        required: false
+        type: string
+        default: ""
+      severity:
+        description: Vulnerability severities that stop the release, when a fix exists.
+        required: false
+        type: string
+        default: CRITICAL,HIGH
+      publish:
+        description: Push, sign and attest the image. Not allowed from a pull request.
+        required: false
+        type: boolean
+        default: false
+      dockerhub-namespace:
+        description: Also publish to this Docker Hub namespace.
+        required: false
+        type: string
+        default: ""
+    secrets:
+      dockerhub-username:
+        required: false
+      dockerhub-token:
+        required: false
+    outputs:
+      image:
+        description: Repository of the published image.
+        value: ${{ jobs.image.outputs.image }}
+      digest:
+        description: Digest of the published image.
+        value: ${{ jobs.image.outputs.digest }}
+
+# No permissions are set here on purpose. The job gets what the caller grants and
+# never more, so a pull request that grants read-only access has no token that could
+# publish. To publish, grant contents: read, packages: write, id-token: write and
+# attestations: write.
+
+jobs:
+  image:
+    name: Build, test and scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs
+        id: names
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+          TAGS: ${{ inputs.tags }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          if [[ "${PUBLISH}" == true && "${GITHUB_EVENT_NAME}" == pull_request* ]]; then
+            echo "::error::Images cannot be published from a pull request."
+            exit 1
+          fi
+          if [[ ! "${IMAGE_NAME}" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+            echo "::error::image-name '${IMAGE_NAME}' is not a valid image name."
+            exit 1
+          fi
+          tags=()
+          while IFS= read -r tag; do
+            [[ -n "${tag}" ]] || continue
+            [[ "${tag}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "::error::'${tag}' is not a valid tag."; exit 1; }
+            tags+=("${tag}")
+          done <<<"${TAGS:-${GITHUB_SHA::12}}"
+          {
+            echo "local=${IMAGE_NAME}:${tags[0]}"
+            echo "file=${IMAGE_NAME}-${tags[0]}"
+            echo "tags<<END"
+            printf '%s\n' "${tags[@]}"
+            echo END
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        env:
+          IMAGE: ${{ steps.names.outputs.local }}
+          BUILD_COMMAND: ${{ inputs.build-command }}
+          CONTEXT: ${{ inputs.context }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${BUILD_COMMAND}" ]]; then
+            bash -euo pipefail -c "${BUILD_COMMAND}"
+          else
+            docker build --pull --file "${DOCKERFILE}" --tag "${IMAGE}" \
+              --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+              --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+              "${CONTEXT}"
+          fi
+          docker image inspect "${IMAGE}" >/dev/null || { echo "::error::The build did not create ${IMAGE}."; exit 1; }
+
+      - name: Refuse an image that runs as root
+        env:
+          IMAGE: ${{ steps.names.outputs.local }}
+        run: |
+          set -euo pipefail
+          user="$(docker image inspect --format '{{.Config.User}}' "${IMAGE}")"
+          case "${user%%:*}" in
+            "" | root | 0) echo "::error::${IMAGE} runs as root. Add a USER line to its Dockerfile."; exit 1 ;;
+          esac
+          echo "Runs as ${user}"
+
+      - name: Test
+        if: inputs.test-command != ''
+        env:
+          IMAGE: ${{ steps.names.outputs.local }}
+          TEST_COMMAND: ${{ inputs.test-command }}
+        run: bash -euo pipefail -c "${TEST_COMMAND}"
+
+      - name: Fail on fixable vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.names.outputs.local }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: ${{ inputs.severity }}
+
+      - name: List the contents (SBOM)
+        env:
+          IMAGE: ${{ steps.names.outputs.local }}
+        run: |
+          docker run --rm -e SYFT_CHECK_FOR_APP_UPDATE=false -v /var/run/docker.sock:/var/run/docker.sock \
+            anchore/syft:v1.52.0@sha256:500e2d872ac019436926e8322b4fc1f39441d94d21f6f4046c6ff29b30e8cb02 \
+            "${IMAGE}" -o spdx-json > "${RUNNER_TEMP}/sbom.spdx.json"
+
+      - name: Keep the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ steps.names.outputs.file }}
+          path: ${{ runner.temp }}/sbom.spdx.json
+          if-no-files-found: error
+
+      - name: Install cosign
+        if: inputs.publish
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Publish and sign
+        id: publish
+        if: inputs.publish
+        env:
+          IMAGE: ${{ steps.names.outputs.local }}
+          IMAGE_NAME: ${{ inputs.image-name }}
+          TAGS: ${{ steps.names.outputs.tags }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DOCKERHUB_NAMESPACE: ${{ inputs.dockerhub-namespace }}
+          DOCKERHUB_USERNAME: ${{ secrets.dockerhub-username }}
+          DOCKERHUB_TOKEN: ${{ secrets.dockerhub-token }}
+        run: |
+          set -euo pipefail
+          mapfile -t tags <<<"${TAGS}"
+
+          # Registries sometimes drop an upload part-way, or take a moment to show a
+          # new signature, so try each registry operation up to five times.
+          retry() {
+            local attempt
+            for attempt in 1 2 3 4 5; do
+              "$@" && return 0
+              echo "Attempt ${attempt} failed: $1 $2"
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+
+          publish() {
+            local repository="$1" tag
+            for tag in "${tags[@]}"; do
+              docker tag "${IMAGE}" "${repository}:${tag}"
+              retry docker push "${repository}:${tag}"
+            done
+            digest="$(docker buildx imagetools inspect "${repository}:${tags[0]}" --format '{{json .Manifest}}' | jq -r .digest)"
+            [[ "${digest}" == sha256:* ]] || { echo "::error::No digest found for ${repository}."; exit 1; }
+            retry cosign sign --yes "${repository}@${digest}"
+            # Check it the way a user would: signed by this workflow, for this repository.
+            retry cosign verify "${repository}@${digest}" \
+              --certificate-identity-regexp '^https://github\.com/DevOpsDerek/workflows/\.github/workflows/container-release\.yml@' \
+              --certificate-github-workflow-repository "${GITHUB_REPOSITORY}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+            echo "Published, signed and verified \`${repository}@${digest}\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+
+          if [[ -n "${DOCKERHUB_NAMESPACE}" ]]; then
+            docker login docker.io -u "${DOCKERHUB_USERNAME}" --password-stdin <<<"${DOCKERHUB_TOKEN}"
+            publish "docker.io/${DOCKERHUB_NAMESPACE}/${IMAGE_NAME}"
+          fi
+
+          # Last, so that the outputs describe this copy.
+          docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin <<<"${GITHUB_TOKEN}"
+          ghcr="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}"
+          publish "${ghcr}"
+          echo "image=${ghcr}" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Record how it was built
+        if: inputs.publish
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.publish.outputs.image }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attach the SBOM
+        if: inputs.publish
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.publish.outputs.image }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/sbom.spdx.json
+          push-to-registry: true

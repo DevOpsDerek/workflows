@@ -1,0 +1,195 @@
+# Check a Helm chart, admission policies and alerts together, without a cluster.
+# The chart is rendered once. The policies and alerts are then tested against what
+# it really produces, so the three cannot drift apart.
+name: Check Kubernetes
+
+on:
+  workflow_call:
+    inputs:
+      chart:
+        description: Helm chart directory. Leave empty to test policies only.
+        required: false
+        type: string
+        default: ""
+      values:
+        description: Values files, one per line, in the order Helm should apply them.
+        required: false
+        type: string
+        default: ""
+      release-name:
+        description: Release name to render the chart with.
+        required: false
+        type: string
+        default: app
+      namespace:
+        description: Namespace to render the chart into.
+        required: false
+        type: string
+        default: default
+      policies:
+        description: Kyverno policy file or directory that the rendered chart must pass.
+        required: false
+        type: string
+        default: ""
+      policy-values:
+        description: Kyverno values file, for example to give the namespace its labels.
+        required: false
+        type: string
+        default: ""
+      policy-tests:
+        description: Directory of Kyverno tests.
+        required: false
+        type: string
+        default: ""
+      expected-exclusions:
+        description: How many Kyverno test results should be excluded because no rule matched.
+        required: false
+        type: number
+        default: 0
+      alert-tests:
+        description: promtool test file. Its rule_files must be [rules.yaml], which holds the alerts from the rendered chart.
+        required: false
+        type: string
+        default: ""
+      helm-version:
+        description: Exact Helm 3 version.
+        required: false
+        type: string
+        default: 3.17.3
+      kyverno-version:
+        description: Exact Kyverno CLI version.
+        required: false
+        type: string
+        default: 1.19.1
+      prometheus-version:
+        description: Exact Prometheus version, for promtool.
+        required: false
+        type: string
+        default: 3.5.0
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Chart, policies and alerts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CHART: ${{ inputs.chart }}
+      POLICIES: ${{ inputs.policies }}
+      POLICY_TESTS: ${{ inputs.policy-tests }}
+      ALERT_TESTS: ${{ inputs.alert-tests }}
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs
+        env:
+          VALUES: ${{ inputs.values }}
+          POLICY_VALUES: ${{ inputs.policy-values }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CHART}${POLICY_TESTS}" ]]; then
+            echo "::error::Set chart, policy-tests or both. Otherwise nothing is checked."
+            exit 1
+          fi
+          if [[ -z "${CHART}" && -n "${POLICIES}${ALERT_TESTS}" ]]; then
+            echo "::error::policies and alert-tests are checked against a chart, so set chart too."
+            exit 1
+          fi
+          while IFS= read -r path; do
+            [[ -n "${path}" ]] || continue
+            if [[ "${path}" == /* || "${path}" == *..* || ! -e "${path}" ]]; then
+              echo "::error::'${path}' is not a path inside the repository."
+              exit 1
+            fi
+          done <<<"${CHART}"$'\n'"${POLICIES}"$'\n'"${POLICY_TESTS}"$'\n'"${POLICY_VALUES}"$'\n'"${ALERT_TESTS}"$'\n'"${VALUES}"
+
+      - name: Install pinned tools
+        env:
+          HELM_VERSION: ${{ inputs.helm-version }}
+          KYVERNO_VERSION: ${{ inputs.kyverno-version }}
+          PROMETHEUS_VERSION: ${{ inputs.prometheus-version }}
+        run: |
+          set -euo pipefail
+          for version in "${HELM_VERSION}" "${KYVERNO_VERSION}" "${PROMETHEUS_VERSION}"; do
+            [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'${version}' is not an exact version."; exit 1; }
+          done
+          tools="${RUNNER_TEMP}/tools"
+          mkdir -p "${tools}" "${RUNNER_TEMP}/rendered"
+          fetch() { curl --fail --location --silent --show-error --retry 3 "$1"; }
+          fetch "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" |
+            tar xz -C "${tools}" --strip-components=1 linux-amd64/helm
+          fetch "https://github.com/kyverno/kyverno/releases/download/v${KYVERNO_VERSION}/kyverno-cli_v${KYVERNO_VERSION}_linux_x86_64.tar.gz" |
+            tar xz -C "${tools}" kyverno
+          fetch "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz" |
+            tar xz -C "${tools}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+          echo "${tools}" >> "$GITHUB_PATH"
+
+      - name: Lint and render the chart
+        if: inputs.chart != ''
+        env:
+          VALUES: ${{ inputs.values }}
+          RELEASE_NAME: ${{ inputs.release-name }}
+          NAMESPACE: ${{ inputs.namespace }}
+        run: |
+          set -euo pipefail
+          values=()
+          while IFS= read -r file; do
+            [[ -z "${file}" ]] || values+=(--values "${file}")
+          done <<<"${VALUES}"
+          helm lint --strict "${CHART}" "${values[@]}"
+          helm template "${RELEASE_NAME}" "${CHART}" --namespace "${NAMESPACE}" "${values[@]}" > "${RUNNER_TEMP}/rendered/chart.yaml"
+          # Helm leaves the namespace out, but policies often match on it.
+          NAMESPACE="${NAMESPACE}" yq '(select(. != null) | .metadata.namespace) = strenv(NAMESPACE)' \
+            "${RUNNER_TEMP}/rendered/chart.yaml" > "${RUNNER_TEMP}/rendered/namespaced.yaml"
+
+      - name: Test the policies
+        if: inputs.policy-tests != ''
+        env:
+          EXPECTED_EXCLUSIONS: ${{ inputs.expected-exclusions }}
+        run: |
+          set -euo pipefail
+          NO_COLOR=1 kyverno test "${POLICY_TESTS}" | tee "${RUNNER_TEMP}/policy-tests.txt"
+          # Kyverno counts a rule that never ran as a pass. If more results than
+          # expected were excluded, a policy is not being tested at all.
+          excluded="$(grep -c Excluded "${RUNNER_TEMP}/policy-tests.txt" || true)"
+          if [[ "${excluded}" -ne "${EXPECTED_EXCLUSIONS}" ]]; then
+            echo "::error::${excluded} results were excluded, but ${EXPECTED_EXCLUSIONS} should be."
+            exit 1
+          fi
+
+      - name: Check the chart passes the policies
+        if: inputs.policies != ''
+        env:
+          POLICY_VALUES: ${{ inputs.policy-values }}
+        run: |
+          set -euo pipefail
+          values=()
+          [[ -z "${POLICY_VALUES}" ]] || values=(--values-file "${POLICY_VALUES}")
+          kyverno apply "${POLICIES}" --resource "${RUNNER_TEMP}/rendered/namespaced.yaml" "${values[@]}" |
+            tee "${RUNNER_TEMP}/policy-apply.txt" || true
+          # At least one rule must really have run. A policy that matches nothing proves nothing.
+          grep -Eq 'pass: [1-9][0-9]*, fail: 0, warn: 0, error: 0' "${RUNNER_TEMP}/policy-apply.txt" || {
+            echo "::error::The chart does not pass the policies, or no policy applied to it."
+            exit 1
+          }
+
+      - name: Test the alerts
+        if: inputs.alert-tests != ''
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/alerts"
+          mkdir -p "${work}"
+          yq eval-all '[select(.kind == "PrometheusRule") | .spec.groups[]] | {"groups": .}' \
+            "${RUNNER_TEMP}/rendered/chart.yaml" > "${work}/rules.yaml"
+          if [[ "$(yq '.groups | length' "${work}/rules.yaml")" -eq 0 ]]; then
+            echo "::error::The chart contains no alerts to test."
+            exit 1
+          fi
+          cp "${ALERT_TESTS}" "${work}/tests.yaml"
+          promtool check rules "${work}/rules.yaml"
+          (cd "${work}" && promtool test rules tests.yaml)

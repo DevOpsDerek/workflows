@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: non-root
+  namespace: team-a
+spec:
+  securityContext:
+    runAsNonRoot: true
+  containers:
+    - name: web
+      image: registry.example.com/web:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: root
+  namespace: team-a
+spec:
+  containers:
+    - name: web
+      image: registry.example.com/web:1.0.0

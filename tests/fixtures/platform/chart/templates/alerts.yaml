@@ -1,0 +1,17 @@
+{{- if .Values.alerts }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  groups:
+    - name: web
+      rules:
+        - alert: WebDown
+          expr: absent(up{job="{{ .Release.Name }}"} == 1)
+          for: 1m
+          labels:
+            severity: page
+          annotations:
+            summary: No copy of the service is responding.
+{{- end }}

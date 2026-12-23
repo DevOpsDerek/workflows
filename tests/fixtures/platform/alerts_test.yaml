@@ -1,0 +1,19 @@
+rule_files: [rules.yaml]
+evaluation_interval: 30s
+tests:
+  - name: pages when every copy stops
+    interval: 30s
+    input_series:
+      - series: up{job="web"}
+        values: "1 1 0x10"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: WebDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: WebDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: No copy of the service is responding.

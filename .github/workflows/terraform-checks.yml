@@ -1,0 +1,205 @@
+# Everything a Terraform change should pass before a person reviews it.
+# Needs no cloud account: tests use mocked providers and no backend is contacted.
+name: Check Terraform
+
+on:
+  workflow_call:
+    inputs:
+      terraform-version:
+        description: Exact Terraform version.
+        required: false
+        type: string
+        default: 1.15.6
+      tflint-version:
+        description: Exact TFLint version.
+        required: false
+        type: string
+        default: 0.66.0
+      roots:
+        description: Directories to initialise and validate, one per line.
+        required: false
+        type: string
+        default: .
+      test-directories:
+        description: Directories to run `terraform test` in, one per line. Set to an empty string to turn tests off.
+        required: false
+        type: string
+        default: .
+      tflint-config:
+        description: TFLint configuration file, used for every directory.
+        required: false
+        type: string
+        default: .tflint.hcl
+      severity:
+        description: Misconfiguration severities that fail the scan.
+        required: false
+        type: string
+        default: HIGH,CRITICAL
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Format and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+          terraform_wrapper: false
+
+      - name: Check formatting
+        run: terraform fmt -check -diff -recursive
+
+      - name: Validate each root
+        env:
+          ROOTS: ${{ inputs.roots }}
+        run: |
+          set -euo pipefail
+          checked=0
+          while IFS= read -r root; do
+            [[ -n "${root}" ]] || continue
+            if [[ "${root}" == /* || "${root}" == *..* || ! -d "${root}" ]]; then
+              echo "::error::roots must be directories inside the repository, not '${root}'."
+              exit 1
+            fi
+            echo "::group::${root}"
+            terraform -chdir="${root}" init -backend=false -input=false -no-color -lockfile=readonly
+            terraform -chdir="${root}" validate -no-color
+            echo "::endgroup::"
+            checked=$((checked + 1))
+          done <<<"${ROOTS}"
+          [[ "${checked}" -gt 0 ]] || { echo "::error::roots is empty, so nothing was checked."; exit 1; }
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+          terraform_wrapper: false
+
+      - name: Run the tests
+        env:
+          TEST_DIRECTORIES: ${{ inputs.test-directories }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${TEST_DIRECTORIES//[[:space:]]/}" ]]; then
+            echo "::notice::The caller has turned Terraform tests off."
+            exit 0
+          fi
+          while IFS= read -r directory; do
+            [[ -n "${directory}" ]] || continue
+            if [[ "${directory}" == /* || "${directory}" == *..* || ! -d "${directory}" ]]; then
+              echo "::error::test-directories must be directories inside the repository, not '${directory}'."
+              exit 1
+            fi
+            # Terraform reports success when it finds no tests, so look for them first.
+            if ! compgen -G "${directory}/*.tftest.hcl" >/dev/null && ! compgen -G "${directory}/tests/*.tftest.hcl" >/dev/null; then
+              echo "::error::No .tftest.hcl files in '${directory}' or its tests directory."
+              exit 1
+            fi
+            echo "::group::${directory}"
+            if [[ -f "${directory}/.terraform.lock.hcl" ]]; then
+              terraform -chdir="${directory}" init -backend=false -input=false -no-color -lockfile=readonly
+            else
+              # A module has no lock file of its own. Use the nearest one above it, so
+              # the module is tested with the provider versions the platform uses.
+              parent="${directory}"
+              while [[ "${parent}" != . ]]; do
+                parent="$(dirname "${parent}")"
+                if [[ -f "${parent}/.terraform.lock.hcl" ]]; then
+                  cp "${parent}/.terraform.lock.hcl" "${directory}/"
+                  echo "Using provider versions from ${parent}/.terraform.lock.hcl"
+                  break
+                fi
+              done
+              terraform -chdir="${directory}" init -backend=false -input=false -no-color
+            fi
+            terraform -chdir="${directory}" test -no-color
+            echo "::endgroup::"
+          done <<<"${TEST_DIRECTORIES}"
+
+  lint:
+    name: TFLint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: v${{ inputs.tflint-version }}
+
+      - name: Lint every directory
+        env:
+          CONFIG: ${{ inputs.tflint-config }}
+          # Avoids the low rate limit on anonymous plugin downloads.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${CONFIG}" == /* || "${CONFIG}" == *..* || ! -f "${CONFIG}" ]]; then
+            echo "::error::tflint-config must be a file inside the repository, not '${CONFIG}'."
+            exit 1
+          fi
+          tflint --init --config "${GITHUB_WORKSPACE}/${CONFIG}"
+          tflint --recursive --format compact --config "${GITHUB_WORKSPACE}/${CONFIG}"
+
+  security:
+    name: Trivy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fail on serious misconfiguration
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          exit-code: "1"
+          severity: ${{ inputs.severity }}
+        env:
+          TRIVY_MISCONFIG_SCANNERS: terraform
+
+  # One result to require in branch protection. A check added here later is then
+  # enforced in every repository without changing its settings.
+  result:
+    name: All checks passed
+    if: always()
+    needs: [validate, test, lint, security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          set -euo pipefail
+          echo "Format and validate, tests, TFLint, Trivy: ${RESULTS}"
+          for result in ${RESULTS}; do
+            [[ "${result}" == success ]] || { echo "::error::A Terraform check did not pass."; exit 1; }
+          done

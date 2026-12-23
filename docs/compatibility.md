@@ -7,9 +7,11 @@ pinned check for Go, Python, Node.js, .NET, or backend-free Terraform validation
 Language/IaC lint interfaces are separate fixed reusable workflows documented
 in the [catalog](catalog.md). The GitHub Actions and gh-aw validator remains
 authoritative for those sources; the language workflows do not duplicate it.
-None of these workflows replaces repository-specific test matrices, scanners,
-artifact handling, or existing required checks. Keep those jobs and check names
-stable while adopting this catalog.
+The three platform workflows (`terraform-checks`, `container-release` and
+`kubernetes-checks`) are meant to replace local copies of the same jobs. Moving to
+one changes the check names, so update branch protection in the same piece of work.
+The single checks do not replace repository-specific test matrices or scanners. Keep
+those jobs and check names stable while adopting them.
 
 Consumers should preserve their own tool versions, working directories,
 commands, outputs, artifact names/paths, triggers, platform-specific runners,
@@ -83,9 +85,9 @@ context; this catalog does not provide a location-data agent workflow.
 
 ## Deferred static-analysis interfaces
 
-The Helm lint workflow is not a Kubernetes API-schema validator. No offline
-Kubernetes manifest schema bundle has been established, so Kubernetes
-schema/policy validation remains local to consumers. ARM/Bicep semantic
+Neither Helm workflow is a Kubernetes API-schema validator. `kubernetes-checks.yml`
+tests policies and alerts, but no offline Kubernetes manifest schema bundle has been
+established, so schema validation remains local to consumers. ARM/Bicep semantic
 validation is also not provided by this catalog revision. Keep those checks
 in their existing consumer jobs until their exact tool versions, input/config
 contracts, and normal/failure behavior can be tested centrally.

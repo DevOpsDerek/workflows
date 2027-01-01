@@ -49,7 +49,7 @@ jobs:
               -no-color "${workflows[@]}"
           fi
       - name: Install pinned gh-aw CLI
-        uses: github/gh-aw/actions/setup-cli@44af92291c2e544760940d3bfb8fcc37506c161e
+        uses: github/gh-aw/actions/setup-cli@e68eb75e5d197aeba0c6c8d5057115a273087835
         with:
           version: ${{ inputs.gh-aw-version || 'v0.89.21' }}
       - name: Test local gh-aw components and generated-lock compatibility
